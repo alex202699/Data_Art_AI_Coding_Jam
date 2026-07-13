@@ -1,0 +1,8 @@
+{
+  "name": "kanban-board",
+  "private": true,
+  "description": "Root tooling for the Ticket Tracker (Prettier for the Claude Code format hook).",
+  "devDependencies": {
+    "prettier": "^3.4.2"
+  }
+}
