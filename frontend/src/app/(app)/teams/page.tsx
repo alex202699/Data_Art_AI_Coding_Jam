@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Modal } from "@/components/Modal";
 import { ApiError } from "@/lib/api";
 import { formatTimestamp } from "@/lib/format";
 import {
@@ -53,9 +52,19 @@ export default function TeamsPage() {
     setShowCreate(true);
   }
 
-  function closeCreate() {
+  const closeCreate = useCallback(() => {
     setShowCreate(false);
-  }
+  }, []);
+
+  // Close the create-team popover on Escape (it has no dimmed backdrop).
+  useEffect(() => {
+    if (!showCreate) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") closeCreate();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [showCreate, closeCreate]);
 
   async function onCreate(e: FormEvent) {
     e.preventDefault();
@@ -117,7 +126,7 @@ export default function TeamsPage() {
   const anyReferenced = teams.some((t) => t.ticketCount + t.epicCount > 0);
 
   return (
-    <section>
+    <section className="popover-anchor">
       <div className="page-toolbar">
         <div>
           <h1>Teams</h1>
@@ -244,7 +253,18 @@ export default function TeamsPage() {
       )}
 
       {showCreate && (
-        <Modal title="Create team" onClose={closeCreate}>
+        <div className="create-popover" role="dialog" aria-label="Create team">
+          <div className="create-popover-head">
+            <h2>Create team</h2>
+            <button
+              type="button"
+              className="create-popover-close"
+              aria-label="Close"
+              onClick={closeCreate}
+            >
+              ✕
+            </button>
+          </div>
           <form onSubmit={onCreate}>
             <div className="field">
               <label htmlFor="team-name">Team name</label>
@@ -267,7 +287,7 @@ export default function TeamsPage() {
             </div>
             {createError && <p className="error">{createError}</p>}
           </form>
-        </Modal>
+        </div>
       )}
     </section>
   );

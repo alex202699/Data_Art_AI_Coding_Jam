@@ -46,3 +46,25 @@ export async function sendVerificationEmail(
 <p>If you did not sign up, you can ignore this message.</p>`,
   });
 }
+
+// Sends the password-reset email. The link points at the frontend (APP_URL),
+// which renders the reset-password screen and calls the reset API.
+export async function sendPasswordResetEmail(
+  email: string,
+  token: string,
+): Promise<void> {
+  const appUrl = process.env.APP_URL ?? "http://localhost:3000";
+  const from = process.env.SMTP_FROM ?? "no-reply@example.com";
+  const resetUrl = `${appUrl}/reset-password?token=${encodeURIComponent(token)}`;
+
+  await transport().sendMail({
+    from,
+    to: email,
+    subject: "Reset your password — Ticket Tracker",
+    text: `A password reset was requested for your Ticket Tracker account.\n\nReset your password within 1 hour:\n${resetUrl}\n\nIf you did not request this, you can ignore this message; your password will not change.`,
+    html: `<p>A password reset was requested for your Ticket Tracker account.</p>
+<p>Reset your password within 1 hour:</p>
+<p><a href="${resetUrl}">Reset my password</a></p>
+<p>If you did not request this, you can ignore this message; your password will not change.</p>`,
+  });
+}

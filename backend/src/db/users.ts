@@ -58,7 +58,11 @@ export async function createUser(params: {
     );
     return rows[0].id;
   } catch (err) {
-    if (err && typeof err === "object" && (err as { code?: string }).code === "23505") {
+    if (
+      err &&
+      typeof err === "object" &&
+      (err as { code?: string }).code === "23505"
+    ) {
       throw new EmailTakenError();
     }
     throw err;
@@ -88,7 +92,9 @@ export async function setVerificationToken(params: {
 // Consumes a verification token: marks verified and clears the token in one
 // atomic statement. Returns null if the token is unknown, already used, or
 // expired.
-export async function verifyByToken(token: string): Promise<{ id: string } | null> {
+export async function verifyByToken(
+  token: string,
+): Promise<{ id: string } | null> {
   const { rows } = await pool.query<{ id: string }>(
     `UPDATE users
         SET email_verified = TRUE,
@@ -99,6 +105,48 @@ export async function verifyByToken(token: string): Promise<{ id: string } | nul
         AND verification_expires_at > now()
       RETURNING id`,
     [token],
+  );
+  return rows[0] ?? null;
+}
+
+// Stores a fresh password-reset token/expiry (invalidates prior unused ones by
+// overwriting the columns). Unlike verification, this applies to any existing
+// account regardless of verification state. Returns the row only if the user
+// exists (so the caller can decide whether to actually send the email).
+export async function setResetToken(params: {
+  email: string;
+  resetToken: string;
+  resetExpiresAt: Date;
+}): Promise<{ id: string } | null> {
+  const { rows } = await pool.query<{ id: string }>(
+    `UPDATE users
+        SET reset_token = $2,
+            reset_expires_at = $3,
+            modified_at = now()
+      WHERE lower(email) = lower($1)
+      RETURNING id`,
+    [params.email, params.resetToken, params.resetExpiresAt],
+  );
+  return rows[0] ?? null;
+}
+
+// Consumes a reset token: sets the new password hash and clears the token in
+// one atomic statement. Returns null if the token is unknown, already used, or
+// expired.
+export async function consumeResetToken(
+  token: string,
+  passwordHash: string,
+): Promise<{ id: string } | null> {
+  const { rows } = await pool.query<{ id: string }>(
+    `UPDATE users
+        SET password_hash = $2,
+            reset_token = NULL,
+            reset_expires_at = NULL,
+            modified_at = now()
+      WHERE reset_token = $1
+        AND reset_expires_at > now()
+      RETURNING id`,
+    [token, passwordHash],
   );
   return rows[0] ?? null;
 }

@@ -3,27 +3,69 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useAuth } from "@/app/providers";
 import { ApiError } from "@/lib/api";
 import { listEpics, type Epic } from "@/lib/epics";
-import { formatTimestamp } from "@/lib/format";
+import { formatCommentTime, formatDateTimeUTC } from "@/lib/format";
 import { listTeams, type Team } from "@/lib/teams";
 import {
   addComment,
   createTicket,
+  deleteComment,
   deleteTicket,
   getTicket,
+  listActivity,
   listComments,
   STATE_LABELS,
   TICKET_STATES,
   TICKET_TYPES,
   TYPE_LABELS,
+  updateComment,
   updateTicket,
+  type Activity,
   type Comment,
   type Ticket,
   type TicketState,
   type TicketType,
 } from "@/lib/tickets";
 import { useAppSelector } from "@/store/hooks";
+
+// Human-readable summary of an activity entry for the history feed.
+function describeActivity(a: Activity): string {
+  const stateLabel = (v: string | null) =>
+    (v && STATE_LABELS[v as TicketState]) || v || "—";
+  const typeLabel = (v: string | null) =>
+    (v && TYPE_LABELS[v as TicketType]) || v || "—";
+  switch (a.kind) {
+    case "created":
+      return "created the ticket";
+    case "comment_added":
+      return "added a comment";
+    case "comment_edited":
+      return "edited a comment";
+    case "comment_deleted":
+      return "deleted a comment";
+    case "state_changed":
+      return `changed state from ${stateLabel(a.oldValue)} to ${stateLabel(a.newValue)}`;
+    case "field_changed":
+      switch (a.field) {
+        case "body":
+          return "updated the description";
+        case "title":
+          return `changed the title to “${a.newValue}”`;
+        case "type":
+          return `changed type from ${typeLabel(a.oldValue)} to ${typeLabel(a.newValue)}`;
+        case "team":
+          return `moved from team ${a.oldValue} to ${a.newValue}`;
+        case "epic":
+          return `changed epic from ${a.oldValue} to ${a.newValue}`;
+        default:
+          return `changed ${a.field}`;
+      }
+    default:
+      return a.kind;
+  }
+}
 
 interface TicketEditorProps {
   // "create" starts a blank ticket in the board's team; "edit" loads an
@@ -37,6 +79,7 @@ interface TicketEditorProps {
 // own URL and a "← Back to <team>" link.
 export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
   const router = useRouter();
+  const { user } = useAuth();
   const selectedTeamId = useAppSelector((s) => s.ui.selectedTeamId);
 
   const [teams, setTeams] = useState<Team[]>([]);
@@ -63,6 +106,13 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
   const [commentBody, setCommentBody] = useState("");
   const [commentError, setCommentError] = useState("");
   const [posting, setPosting] = useState(false);
+
+  // Inline comment editing (own comments only).
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingBody, setEditingBody] = useState("");
+
+  // Activity history.
+  const [activity, setActivity] = useState<Activity[]>([]);
 
   // Load the team list (for the selector and the back-link name).
   useEffect(() => {
@@ -94,9 +144,10 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
     void (async () => {
       setLoading(true);
       try {
-        const [t, c] = await Promise.all([
+        const [t, c, a] = await Promise.all([
           getTicket(ticketId),
           listComments(ticketId),
+          listActivity(ticketId),
         ]);
         if (!active) return;
         setTicket(t);
@@ -107,6 +158,7 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
         setTitle(t.title);
         setBody(t.body);
         setComments(c);
+        setActivity(a);
       } catch (err) {
         if (active)
           setFormError(
@@ -198,6 +250,16 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
     }
   }
 
+  // Re-pull the activity feed after any change that appends to it.
+  const refreshActivity = useCallback(async () => {
+    if (!ticketId) return;
+    try {
+      setActivity(await listActivity(ticketId));
+    } catch {
+      // Non-critical; the feed just stays as-is until the next refresh.
+    }
+  }, [ticketId]);
+
   async function onAddComment(e: FormEvent) {
     e.preventDefault();
     const trimmed = commentBody.trim();
@@ -208,12 +270,55 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
       const created = await addComment(ticketId, trimmed);
       setComments((prev) => [...prev, created]);
       setCommentBody("");
+      void refreshActivity();
     } catch (err) {
       setCommentError(
         err instanceof ApiError ? err.message : "Could not add the comment",
       );
     } finally {
       setPosting(false);
+    }
+  }
+
+  function startEditComment(c: Comment) {
+    setEditingId(c.id);
+    setEditingBody(c.body);
+    setCommentError("");
+  }
+
+  function cancelEditComment() {
+    setEditingId(null);
+    setEditingBody("");
+  }
+
+  async function saveEditComment(c: Comment) {
+    const trimmed = editingBody.trim();
+    if (!trimmed || !ticketId) return;
+    setCommentError("");
+    try {
+      const updated = await updateComment(ticketId, c.id, trimmed);
+      setComments((prev) => prev.map((x) => (x.id === c.id ? updated : x)));
+      cancelEditComment();
+      void refreshActivity();
+    } catch (err) {
+      setCommentError(
+        err instanceof ApiError ? err.message : "Could not edit the comment",
+      );
+    }
+  }
+
+  async function onDeleteComment(c: Comment) {
+    if (!ticketId) return;
+    if (!window.confirm("Delete this comment? This cannot be undone.")) return;
+    setCommentError("");
+    try {
+      await deleteComment(ticketId, c.id);
+      setComments((prev) => prev.filter((x) => x.id !== c.id));
+      void refreshActivity();
+    } catch (err) {
+      setCommentError(
+        err instanceof ApiError ? err.message : "Could not delete the comment",
+      );
     }
   }
 
@@ -242,8 +347,8 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
                     <>
                       #{ticket.id.slice(0, 8)} · Created by{" "}
                       {ticket.createdByEmail} · Created{" "}
-                      {formatTimestamp(ticket.createdAt)} · Modified{" "}
-                      {formatTimestamp(ticket.modifiedAt)}
+                      {formatDateTimeUTC(ticket.createdAt)} · Modified{" "}
+                      {formatDateTimeUTC(ticket.modifiedAt)}
                     </>
                   ) : (
                     "New ticket"
@@ -375,46 +480,125 @@ export function TicketEditor({ mode, ticketId }: TicketEditorProps) {
               </form>
 
               {withComments && (
-                <aside className="comments">
-                  <div className="comments-header">
-                    <h2>Comments</h2>
-                    <span className="count">{comments.length}</span>
-                  </div>
-                  {comments.length === 0 ? (
-                    <p className="notice">No comments yet.</p>
-                  ) : (
-                    <ul className="comment-list">
-                      {comments.map((c) => (
-                        <li key={c.id} className="comment">
-                          <div className="comment-meta">
-                            <strong>{c.authorEmail}</strong>
-                            <span>{formatTimestamp(c.createdAt)}</span>
-                          </div>
-                          <p className="comment-body">{c.body}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  <form onSubmit={onAddComment} className="comment-form">
-                    <label htmlFor="new-comment">Add comment</label>
-                    <textarea
-                      id="new-comment"
-                      placeholder="Write a comment…"
-                      value={commentBody}
-                      onChange={(e) => setCommentBody(e.target.value)}
-                    />
-                    {commentError && <p className="error">{commentError}</p>}
-                    <div className="panel-actions">
-                      <button
-                        type="submit"
-                        className="btn btn-inline"
-                        disabled={posting || !commentBody.trim()}
-                      >
-                        {posting ? "Posting…" : "Post comment"}
-                      </button>
+                <div className="ticket-side">
+                  <aside className="comments">
+                    <div className="comments-header">
+                      <h2>Comments</h2>
+                      <span className="count">{comments.length}</span>
                     </div>
-                  </form>
-                </aside>
+                    {comments.length === 0 ? (
+                      <p className="notice">No comments yet.</p>
+                    ) : (
+                      <ul className="comment-list">
+                        {comments.map((c) => (
+                          <li key={c.id} className="comment">
+                            <div className="comment-meta">
+                              <strong>{c.authorEmail}</strong>
+                              <span>
+                                {formatCommentTime(c.createdAt)}
+                                {c.editedAt ? " · edited" : ""}
+                              </span>
+                            </div>
+                            {editingId === c.id ? (
+                              <div className="comment-edit">
+                                <textarea
+                                  aria-label="Edit comment"
+                                  value={editingBody}
+                                  onChange={(e) =>
+                                    setEditingBody(e.target.value)
+                                  }
+                                />
+                                <div className="comment-actions">
+                                  <button
+                                    type="button"
+                                    className="btn btn-inline btn-sm"
+                                    disabled={!editingBody.trim()}
+                                    onClick={() => void saveEditComment(c)}
+                                  >
+                                    Save
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-inline btn-sm"
+                                    onClick={cancelEditComment}
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <p className="comment-body">{c.body}</p>
+                                {user?.id === c.authorId && (
+                                  <div className="comment-actions">
+                                    <button
+                                      type="button"
+                                      className="linklike"
+                                      onClick={() => startEditComment(c)}
+                                    >
+                                      Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="linklike"
+                                      onClick={() => void onDeleteComment(c)}
+                                    >
+                                      Delete
+                                    </button>
+                                  </div>
+                                )}
+                              </>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <form onSubmit={onAddComment} className="comment-form">
+                      <label htmlFor="new-comment">Add comment</label>
+                      <textarea
+                        id="new-comment"
+                        placeholder="Write a comment…"
+                        value={commentBody}
+                        onChange={(e) => setCommentBody(e.target.value)}
+                      />
+                      {commentError && <p className="error">{commentError}</p>}
+                      <div className="panel-actions">
+                        <button
+                          type="submit"
+                          className="btn btn-inline"
+                          disabled={posting || !commentBody.trim()}
+                        >
+                          {posting ? "Posting…" : "Post comment"}
+                        </button>
+                      </div>
+                    </form>
+                  </aside>
+
+                  <section className="activity">
+                    <div className="comments-header">
+                      <h2>Activity</h2>
+                      <span className="count">{activity.length}</span>
+                    </div>
+                    {activity.length === 0 ? (
+                      <p className="notice">No activity yet.</p>
+                    ) : (
+                      <ul className="comment-list">
+                        {/* Newest first. */}
+                        {[...activity].reverse().map((a) => (
+                          <li key={a.id} className="comment">
+                            <div className="comment-meta">
+                              <strong>{a.actorEmail}</strong>
+                              <span>{formatCommentTime(a.createdAt)}</span>
+                            </div>
+                            <p className="comment-body">
+                              {describeActivity(a)}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </section>
+                </div>
               )}
             </div>
           </>

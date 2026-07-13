@@ -51,6 +51,29 @@ export interface Comment {
   authorEmail: string;
   body: string;
   createdAt: string;
+  editedAt: string | null;
+}
+
+// Recorded ticket events (activity history). `kind` matches the API enum;
+// field/oldValue/newValue are populated for field/state changes.
+export type ActivityKind =
+  | "created"
+  | "field_changed"
+  | "state_changed"
+  | "comment_added"
+  | "comment_edited"
+  | "comment_deleted";
+
+export interface Activity {
+  id: string;
+  ticketId: string;
+  actorId: string;
+  actorEmail: string;
+  kind: ActivityKind;
+  field: string | null;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
 }
 
 export interface TicketInput {
@@ -124,4 +147,32 @@ export async function addComment(
     { method: "POST", body: JSON.stringify({ body }) },
   );
   return comment;
+}
+
+export async function updateComment(
+  ticketId: string,
+  commentId: string,
+  body: string,
+): Promise<Comment> {
+  const { comment } = await apiFetch<{ comment: Comment }>(
+    `/tickets/${ticketId}/comments/${commentId}`,
+    { method: "PATCH", body: JSON.stringify({ body }) },
+  );
+  return comment;
+}
+
+export async function deleteComment(
+  ticketId: string,
+  commentId: string,
+): Promise<void> {
+  await apiFetch(`/tickets/${ticketId}/comments/${commentId}`, {
+    method: "DELETE",
+  });
+}
+
+export async function listActivity(ticketId: string): Promise<Activity[]> {
+  const { activity } = await apiFetch<{ activity: Activity[] }>(
+    `/tickets/${ticketId}/activity`,
+  );
+  return activity;
 }

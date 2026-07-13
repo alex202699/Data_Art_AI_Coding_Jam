@@ -1,3 +1,5 @@
+import type { PoolClient } from "pg";
+import { record } from "./activity.js";
 import { pool } from "./pool.js";
 
 // Canonical enum values (must mirror the CHECK constraints in 001_init.sql).
@@ -111,8 +113,11 @@ export async function create(params: {
   createdBy: string;
 }): Promise<TicketRow> {
   await assertEpicBelongsToTeam(params.epicId, params.teamId);
+  const client = await pool.connect();
+  let id = "";
   try {
-    const { rows } = await pool.query<{ id: string }>(
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ id: string }>(
       `INSERT INTO tickets (team_id, epic_id, type, title, body, created_by)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING id`,
@@ -125,12 +130,22 @@ export async function create(params: {
         params.createdBy,
       ],
     );
-    // Re-read through the join so the response carries epic title + author.
-    return (await findById(rows[0].id)) as TicketRow;
+    id = rows[0].id;
+    await record(client, {
+      ticketId: id,
+      actorId: params.createdBy,
+      kind: "created",
+    });
+    await client.query("COMMIT");
   } catch (err) {
+    await client.query("ROLLBACK");
     if (isCode(err, "23503")) throw new TeamNotFoundError();
     throw err;
+  } finally {
+    client.release();
   }
+  // Re-read through the join so the response carries epic title + author.
+  return (await findById(id)) as TicketRow;
 }
 
 // Full field edit (type, team, epic, title, body, state). The team may change,
@@ -146,10 +161,32 @@ export async function updateFields(
     body: string;
     state: TicketState;
   },
+  actorId: string,
 ): Promise<TicketRow | null> {
   await assertEpicBelongsToTeam(params.epicId, params.teamId);
+  const client = await pool.connect();
   try {
-    const { rows } = await pool.query<{ id: string }>(
+    await client.query("BEGIN");
+    // Snapshot the old values (locked) so we can record what actually changed.
+    const { rows: existing } = await client.query<{
+      team_id: string;
+      epic_id: string | null;
+      type: TicketType;
+      title: string;
+      body: string;
+      state: TicketState;
+    }>(
+      `SELECT team_id, epic_id, type, title, body, state
+         FROM tickets WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    if (existing.length === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const before = existing[0];
+
+    await client.query(
       `UPDATE tickets
           SET team_id = $2, epic_id = $3, type = $4, title = $5, body = $6, state = $7,
               modified_at = CASE
@@ -161,8 +198,7 @@ export async function updateFields(
                   OR state IS DISTINCT FROM $7
                 THEN now() ELSE modified_at
               END
-        WHERE id = $1
-        RETURNING id`,
+        WHERE id = $1`,
       [
         id,
         params.teamId,
@@ -173,12 +209,99 @@ export async function updateFields(
         params.state,
       ],
     );
-    if (rows.length === 0) return null;
-    return findById(id);
+
+    // One activity row per field that actually changed. Team/epic store human
+    // labels (resolved now) so history survives later renames/deletes; body
+    // stores no values (it can be large — just note that it changed).
+    if (before.state !== params.state) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "state_changed",
+        field: "state",
+        oldValue: before.state,
+        newValue: params.state,
+      });
+    }
+    if (before.type !== params.type) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "field_changed",
+        field: "type",
+        oldValue: before.type,
+        newValue: params.type,
+      });
+    }
+    if (before.title !== params.title) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "field_changed",
+        field: "title",
+        oldValue: before.title,
+        newValue: params.title,
+      });
+    }
+    if (before.body !== params.body) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "field_changed",
+        field: "body",
+      });
+    }
+    if (before.team_id !== params.teamId) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "field_changed",
+        field: "team",
+        oldValue: await teamName(client, before.team_id),
+        newValue: await teamName(client, params.teamId),
+      });
+    }
+    if (before.epic_id !== params.epicId) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "field_changed",
+        field: "epic",
+        oldValue: await epicTitle(client, before.epic_id),
+        newValue: await epicTitle(client, params.epicId),
+      });
+    }
+
+    await client.query("COMMIT");
   } catch (err) {
+    await client.query("ROLLBACK");
     if (isCode(err, "23503")) throw new TeamNotFoundError();
     throw err;
+  } finally {
+    client.release();
   }
+  return findById(id);
+}
+
+// Human labels for activity history, resolved at event time.
+async function teamName(client: PoolClient, teamId: string): Promise<string> {
+  const { rows } = await client.query<{ name: string }>(
+    `SELECT name FROM teams WHERE id = $1`,
+    [teamId],
+  );
+  return rows[0]?.name ?? "(unknown team)";
+}
+
+async function epicTitle(
+  client: PoolClient,
+  epicId: string | null,
+): Promise<string> {
+  if (epicId === null) return "None";
+  const { rows } = await client.query<{ title: string }>(
+    `SELECT title FROM epics WHERE id = $1`,
+    [epicId],
+  );
+  return rows[0]?.title ?? "(unknown epic)";
 }
 
 // State-only change (drag-and-drop). Lightweight sibling of updateFields; bumps
@@ -186,16 +309,44 @@ export async function updateFields(
 export async function updateState(
   id: string,
   state: TicketState,
+  actorId: string,
 ): Promise<TicketRow | null> {
-  const { rows } = await pool.query<{ id: string }>(
-    `UPDATE tickets
-        SET state = $2,
-            modified_at = CASE WHEN state IS DISTINCT FROM $2 THEN now() ELSE modified_at END
-      WHERE id = $1
-      RETURNING id`,
-    [id, state],
-  );
-  if (rows.length === 0) return null;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: existing } = await client.query<{ state: TicketState }>(
+      `SELECT state FROM tickets WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
+    if (existing.length === 0) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const before = existing[0].state;
+    await client.query(
+      `UPDATE tickets
+          SET state = $2,
+              modified_at = CASE WHEN state IS DISTINCT FROM $2 THEN now() ELSE modified_at END
+        WHERE id = $1`,
+      [id, state],
+    );
+    if (before !== state) {
+      await record(client, {
+        ticketId: id,
+        actorId,
+        kind: "state_changed",
+        field: "state",
+        oldValue: before,
+        newValue: state,
+      });
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
   return findById(id);
 }
 

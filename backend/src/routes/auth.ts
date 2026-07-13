@@ -2,18 +2,23 @@ import argon2 from "argon2";
 import { Router } from "express";
 import { z } from "zod";
 import {
+  consumeResetToken,
   createUser,
   EmailTakenError,
   findByEmail,
   findById,
+  setResetToken,
   setVerificationToken,
   verifyByToken,
 } from "../db/users.js";
 import { requireAuth } from "../middleware/auth.js";
 import { asyncHandler } from "../lib/async-handler.js";
 import { cookieOptions, SESSION_COOKIE, signSession } from "../lib/session.js";
-import { newVerificationToken } from "../lib/tokens.js";
-import { sendVerificationEmail } from "../services/mailer.js";
+import { newResetToken, newVerificationToken } from "../lib/tokens.js";
+import {
+  sendPasswordResetEmail,
+  sendVerificationEmail,
+} from "../services/mailer.js";
 
 export const authRouter = Router();
 
@@ -30,11 +35,9 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const parsed = credentials.safeParse(req.body);
     if (!parsed.success) {
-      res
-        .status(400)
-        .json({
-          error: "A valid email and 8+ character password are required",
-        });
+      res.status(400).json({
+        error: "A valid email and 8+ character password are required",
+      });
       return;
     }
     const email = parsed.data.email.trim();
@@ -143,6 +146,63 @@ authRouter.post(
       message:
         "If that account exists and is unverified, a new email has been sent.",
     });
+  }),
+);
+
+// POST /auth/request-password-reset — email a single-use reset link.
+// Always returns 200 to avoid revealing whether the email exists.
+authRouter.post(
+  "/request-password-reset",
+  asyncHandler(async (req, res) => {
+    const parsed = z
+      .object({ email: z.string().trim().email() })
+      .safeParse(req.body);
+    if (parsed.success) {
+      const email = parsed.data.email.trim();
+      const { token, expiresAt } = newResetToken();
+      const updated = await setResetToken({
+        email,
+        resetToken: token,
+        resetExpiresAt: expiresAt,
+      });
+      if (updated) {
+        await sendPasswordResetEmail(email, token);
+      }
+    }
+    res.json({
+      message: "If that account exists, a password reset link has been sent.",
+    });
+  }),
+);
+
+// POST /auth/reset-password — consume a single-use reset token and set a new
+// password. No auto-login; the user returns to the login screen.
+authRouter.post(
+  "/reset-password",
+  asyncHandler(async (req, res) => {
+    const parsed = z
+      .object({
+        token: z.string().min(1),
+        password: z.string().min(8).max(200),
+      })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res
+        .status(400)
+        .json({
+          error: "A reset token and 8+ character password are required",
+        });
+      return;
+    }
+    const passwordHash = await argon2.hash(parsed.data.password, hashOptions);
+    const result = await consumeResetToken(parsed.data.token, passwordHash);
+    if (!result) {
+      res
+        .status(400)
+        .json({ error: "This reset link is invalid or has expired" });
+      return;
+    }
+    res.json({ message: "Password updated. You can now log in." });
   }),
 );
 

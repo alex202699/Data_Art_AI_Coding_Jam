@@ -11,39 +11,121 @@ A Kanban-style ticket tracker built as a three-tier application:
 - **Docker** and **Docker Compose** — nothing else. No host-installed Node, npm, or Postgres is required to run the app.
 - (Local development outside Docker only: Node.js 20+.)
 
-## Configuration
+## Quick start
 
-Copy the example environment file and fill in real values:
+From a clean checkout, at the repository root:
+
+```bash
+docker compose up --build
+```
+
+That's the only command needed. The compose file ships with local-dev defaults
+for every setting, so **no `.env` is required** to run locally. When it's up:
+
+- Open **http://localhost:3000** — the app (sign-up / login).
+- Verification and password-reset emails are captured by **Mailpit** at
+  **http://localhost:8025** (nothing leaves your machine locally).
+
+To stop: `Ctrl-C`, or `docker compose down` (add `-v` to also wipe the database
+volume and start fresh).
+
+## First run — create an account
+
+The app requires a verified email before you can use it. Locally, mail is caught
+by Mailpit instead of being sent for real:
+
+1. Go to http://localhost:3000 → **Create an account** → sign up with any email
+   and an 8+ character password.
+2. Open **http://localhost:8025** (Mailpit), open the "Verify your email"
+   message, and click the verification link.
+3. Back on the app, **log in**. You can now create teams, epics, tickets, and
+   comments.
+4. **Forgot a password?** Use "Forgot password?" on the login screen; the reset
+   link also appears in Mailpit.
+
+## Services & ports
+
+`docker compose up --build` starts:
+
+| Service    | URL / Port            | Notes                                                     |
+| ---------- | --------------------- | --------------------------------------------------------- |
+| `frontend` | http://localhost:3000 | Next.js SPA                                               |
+| `backend`  | http://localhost:4000 | Express REST API; runs DB migrations on startup           |
+| `db`       | internal only         | Postgres 16; data persists in the `db_data` volume        |
+| `mailpit`  | http://localhost:8025 | Catches all outgoing email in local dev (SMTP inbox)      |
+| `pgadmin`  | http://localhost:5050 | Optional Postgres admin UI (the `db` server is pre-added) |
+
+Ports and all other settings can be overridden by creating a `.env` (see below).
+
+The backend applies SQL migrations automatically on startup. A fresh database
+contains **schema and migration metadata only** — no seed/sample data. All data
+is created through the UI or API.
+
+## Configuration (optional)
+
+The stack runs with sensible local defaults out of the box. To override anything
+(ports, database credentials, a real SMTP relay, the auth secret), copy the
+example file and edit it:
 
 ```bash
 cp .env.example .env
 ```
 
 `.env` is gitignored — never commit real credentials or SMTP secrets. See
-[.env.example](.env.example) for every variable (database, SMTP, auth secret,
-service ports, API URL).
+[.env.example](.env.example) for every variable. Notable ones:
 
-## Run
+- `JWT_SECRET` — signs session cookies. A dev default is used locally; **set a
+  long random value in production.**
+- `SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM` — email transport. Defaults to the
+  Mailpit container; point at a real relay (e.g. `relay1.dataart.com`, port 587
+  with STARTTLS) for production.
+- `POSTGRES_*` / `DATABASE_URL`, `BACKEND_PORT`, `FRONTEND_PORT`,
+  `NEXT_PUBLIC_API_URL`.
 
-From the repository root:
+## How it works
 
-```bash
-docker compose up --build
-```
+**Three tiers, cleanly separated.** The Next.js SPA (presentation) talks only to
+the Express REST API (application logic), which is the sole owner of the
+PostgreSQL database (persistence). The browser never touches the database, and
+the database is never seeded — it starts empty and every record is created
+through the API.
 
-This starts three services:
+**Authentication.** Users sign up with an email + password. Passwords are hashed
+with **Argon2id** (never stored in plaintext). Sign-up creates an _unverified_
+account and emails a single-use verification token (24h expiry); an unverified
+user cannot use the app. After verifying, login issues an **httpOnly JWT session
+cookie**. All business endpoints require that cookie; only sign-up, login, email
+verification, resend, and password reset are public. A password-reset flow issues
+a separate single-use token (1h expiry).
 
-| Service    | URL / Port            | Notes                                     |
-| ---------- | --------------------- | ----------------------------------------- |
-| `db`       | internal only         | Postgres 16; data in the `db_data` volume |
-| `backend`  | http://localhost:4000 | Runs migrations on startup, then listens  |
-| `frontend` | http://localhost:3000 | Next.js SPA                               |
+**Domain model.** `Team → Epic → Ticket → Comment`. Tickets are grouped by team
+and moved through a fixed five-state workflow: **New → Ready for Implementation →
+In Progress → Ready for Acceptance → Done**. A ticket may optionally reference an
+epic, but only one belonging to the **same team** — the backend enforces this
+(a SQL foreign key can't). Referential integrity is protected: deleting a team
+that still has tickets/epics, or an epic still referenced by tickets, returns
+**HTTP 409** (no cascading deletes) — except a ticket, whose comments _do_
+cascade-delete with it.
 
-Ports follow `BACKEND_PORT` / `FRONTEND_PORT` in your `.env`.
+**The board (primary screen).** One team's tickets are laid out in five columns,
+one per state, ordered by most-recently-modified within each column. Cards are
+dragged between columns via native HTML5 drag-and-drop; a drop optimistically
+moves the card and persists the new state, rolling back with an error if the API
+rejects it. Type / epic / case-insensitive title filters combine with AND logic.
+Large columns render with a lightweight custom virtualization (only on-screen
+cards are in the DOM) so a board with 100+ tickets stays responsive.
 
-The backend applies SQL migrations automatically on startup. A fresh database
-contains **schema and migration metadata only** — no seed/sample data. Create
-all data through the UI or API.
+**Data integrity rules.** A ticket's `modified_at` advances only when a field or
+state _actually_ changes — re-saving identical values is a no-op, and adding a
+comment never touches it (so it can't reorder the board). Every ticket and
+comment change is recorded in an **activity history** shown on the ticket page.
+All timestamps are ISO-8601 UTC.
+
+**State management.** Server data (teams, epics, tickets, comments) is always
+fetched fresh from the API and is **never** persisted in the browser — a refresh
+re-loads it from the server. Only lightweight UI preferences (selected team,
+board filters) are persisted client-side via redux-persist, so the browser is
+never treated as the system of record.
 
 ## Development
 

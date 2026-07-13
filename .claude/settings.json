@@ -25,8 +25,8 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/typecheck.sh",
-            "statusMessage": "Typechecking…",
-            "timeout": 120
+            "timeout": 120,
+            "statusMessage": "Typechecking…"
           }
         ]
       }
@@ -37,11 +37,16 @@
           {
             "type": "command",
             "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/run-tests.sh",
-            "statusMessage": "Running tests for changed projects…",
-            "timeout": 300
+            "timeout": 300,
+            "statusMessage": "Running tests for changed projects…"
           }
         ]
       }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "Bash(git push *)"
     ]
   }
 }

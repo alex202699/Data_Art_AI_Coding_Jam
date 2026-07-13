@@ -57,7 +57,9 @@ export default function LoginPage() {
       <p className="subtitle">Use your verified account.</p>
 
       {error && <p className="error">{error}</p>}
-      {resent && <p className="notice">Verification email sent — check your inbox.</p>}
+      {resent && (
+        <p className="notice">Verification email sent — check your inbox.</p>
+      )}
 
       <form onSubmit={onSubmit}>
         <div className="field">
@@ -97,6 +99,9 @@ export default function LoginPage() {
         </p>
       )}
 
+      <p className="link-row">
+        <Link href="/forgot-password">Forgot password?</Link>
+      </p>
       <p className="link-row">
         <Link href="/signup">Create an account →</Link>
       </p>

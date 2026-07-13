@@ -2,13 +2,17 @@ services:
   db:
     image: postgres:16
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:-ticketing}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_local_only}
+      POSTGRES_DB: ${POSTGRES_DB:-ticketing}
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-ticketing} -d ${POSTGRES_DB:-ticketing}",
+        ]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -20,8 +24,8 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL}
-      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD}
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:-change_me_local_only}
       # Skip the initial setup wizard prompts.
       PGADMIN_CONFIG_SERVER_MODE: "False"
       PGADMIN_CONFIG_MASTER_PASSWORD_REQUIRED: "False"
@@ -30,13 +34,13 @@ services:
       # Pre-registers the `db` server so it appears on login (no manual add).
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
     ports:
-      - "${PGADMIN_PORT}:80"
+      - "${PGADMIN_PORT:-5050}:80"
 
   mailpit:
     image: axllent/mailpit:latest
     # SMTP on 1025 (internal), web inbox on 8025.
     ports:
-      - "${MAILPIT_UI_PORT}:8025"
+      - "${MAILPIT_UI_PORT:-8025}:8025"
 
   backend:
     build: ./backend
@@ -45,19 +49,23 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+    # Defaults below mirror .env.example so `docker compose up --build` runs on a
+    # clean checkout with no .env. They are local-dev-only values; a real .env
+    # (and production relay1.dataart.com SMTP) still overrides them.
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      DATABASE_SSL: ${DATABASE_SSL}
-      BACKEND_PORT: ${BACKEND_PORT}
-      JWT_SECRET: ${JWT_SECRET}
-      APP_URL: ${APP_URL}
-      SMTP_HOST: ${SMTP_HOST}
-      SMTP_PORT: ${SMTP_PORT}
-      SMTP_USER: ${SMTP_USER}
-      SMTP_PASSWORD: ${SMTP_PASSWORD}
-      SMTP_FROM: ${SMTP_FROM}
+      DATABASE_URL: ${DATABASE_URL:-postgres://ticketing:change_me_local_only@db:5432/ticketing}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
+      BACKEND_PORT: ${BACKEND_PORT:-4000}
+      # Local-only signing secret; production MUST override via .env.
+      JWT_SECRET: ${JWT_SECRET:-dev-only-not-for-production-change-me}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USER: ${SMTP_USER-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD-}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@example.com}
     ports:
-      - "${BACKEND_PORT}:${BACKEND_PORT}"
+      - "${BACKEND_PORT:-4000}:${BACKEND_PORT:-4000}"
 
   frontend:
     build:
@@ -65,14 +73,14 @@ services:
       args:
         # NEXT_PUBLIC_* is inlined at build time, so it must be a build arg
         # (not just a runtime env var) to reach the compiled bundle.
-        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
     depends_on:
       - backend
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
-      PORT: ${FRONTEND_PORT}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}
+      PORT: ${FRONTEND_PORT:-3000}
     ports:
-      - "${FRONTEND_PORT}:${FRONTEND_PORT}"
+      - "${FRONTEND_PORT:-3000}:${FRONTEND_PORT:-3000}"
 
 volumes:
   db_data:

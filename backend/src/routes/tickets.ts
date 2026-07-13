@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import {
+  findByTicket as findActivity,
+  type ActivityRow,
+} from "../db/activity.js";
+import {
   create,
   EpicNotFoundError,
   EpicTeamMismatchError,
@@ -68,6 +72,20 @@ function toResponse(t: TicketRow) {
   };
 }
 
+function toActivityResponse(a: ActivityRow) {
+  return {
+    id: a.id,
+    ticketId: a.ticket_id,
+    actorId: a.actor_id,
+    actorEmail: a.actor_email,
+    kind: a.kind,
+    field: a.field,
+    oldValue: a.old_value,
+    newValue: a.new_value,
+    createdAt: a.created_at.toISOString(),
+  };
+}
+
 // Maps epic-validation failures to a 400 with a clear message. Returns true if
 // it handled the error (response sent), false to let the caller rethrow.
 function handleEpicError(err: unknown, res: import("express").Response) {
@@ -117,6 +135,20 @@ ticketsRouter.get(
   }),
 );
 
+// GET /tickets/:id/activity — chronological (oldest first) activity history.
+ticketsRouter.get(
+  "/:id/activity",
+  asyncHandler(async (req, res) => {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) {
+      res.status(400).json({ error: "A valid ticket id is required" });
+      return;
+    }
+    const activity = await findActivity(id.data);
+    res.json({ activity: activity.map(toActivityResponse) });
+  }),
+);
+
 ticketsRouter.post(
   "/",
   asyncHandler(async (req, res) => {
@@ -158,7 +190,11 @@ ticketsRouter.patch(
             .json({ error: "All ticket fields must be valid to save" });
           return;
         }
-        const ticket = await updateFields(req.params.id, parsed.data);
+        const ticket = await updateFields(
+          req.params.id,
+          parsed.data,
+          req.userId as string,
+        );
         if (!ticket) {
           res.status(404).json({ error: "Ticket not found" });
           return;
@@ -172,7 +208,11 @@ ticketsRouter.patch(
         res.status(400).json({ error: "A valid state is required" });
         return;
       }
-      const ticket = await updateState(req.params.id, parsed.data.state);
+      const ticket = await updateState(
+        req.params.id,
+        parsed.data.state,
+        req.userId as string,
+      );
       if (!ticket) {
         res.status(404).json({ error: "Ticket not found" });
         return;

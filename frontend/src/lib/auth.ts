@@ -38,6 +38,24 @@ export async function resendVerification(email: string): Promise<void> {
   });
 }
 
+export async function requestPasswordReset(email: string): Promise<void> {
+  await apiFetch("/auth/request-password-reset", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+export async function resetPassword(
+  token: string,
+  password: string,
+): Promise<void> {
+  // Throws ApiError on invalid/expired token (status 400).
+  await apiFetch("/auth/reset-password", {
+    method: "POST",
+    body: JSON.stringify({ token, password }),
+  });
+}
+
 export async function getMe(): Promise<User> {
   return apiFetch<User>("/auth/me");
 }

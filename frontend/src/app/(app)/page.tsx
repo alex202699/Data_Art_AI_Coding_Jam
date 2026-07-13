@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { VirtualCardList } from "@/components/VirtualCardList";
 import { ApiError } from "@/lib/api";
 import { listEpics, type Epic } from "@/lib/epics";
 import { formatRelative } from "@/lib/format";
@@ -180,6 +181,44 @@ export default function BoardPage() {
 
   const selectedTeam = teams.find((t) => t.id === selectedTeamId);
 
+  // A single board card. Extracted so the (optionally virtualized) column body
+  // can render it; the native drag-and-drop wiring is unchanged.
+  const renderCard = useCallback(
+    (t: Ticket) => (
+      <article
+        key={t.id}
+        className="ticket-card"
+        draggable
+        onDragStart={() => setDraggingId(t.id)}
+        onDragEnd={() => {
+          setDraggingId(null);
+          setDragOver(null);
+        }}
+        onClick={() => router.push(`/tickets/${t.id}`)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            router.push(`/tickets/${t.id}`);
+          }
+        }}
+      >
+        <span className="type-tag">{TYPE_LABELS[t.type]}</span>
+        <p className="ticket-card-title">{t.title}</p>
+        <div className="ticket-card-foot">
+          <span className="ticket-card-epic">
+            {t.epicTitle ? `Epic: ${t.epicTitle}` : "No epic"}
+          </span>
+          <span className="ticket-card-time">
+            {formatRelative(t.modifiedAt)}
+          </span>
+        </div>
+      </article>
+    ),
+    [router],
+  );
+
   return (
     <section>
       <div className="page-toolbar">
@@ -328,42 +367,13 @@ export default function BoardPage() {
                       <span className="count">{cards.length}</span>
                     </div>
                     <div className="board-column-body">
-                      {cards.map((t) => (
-                        <article
-                          key={t.id}
-                          className="ticket-card"
-                          draggable
-                          onDragStart={() => setDraggingId(t.id)}
-                          onDragEnd={() => {
-                            setDraggingId(null);
-                            setDragOver(null);
-                          }}
-                          onClick={() => router.push(`/tickets/${t.id}`)}
-                          role="button"
-                          tabIndex={0}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              router.push(`/tickets/${t.id}`);
-                            }
-                          }}
-                        >
-                          <span className="type-tag">
-                            {TYPE_LABELS[t.type]}
-                          </span>
-                          <p className="ticket-card-title">{t.title}</p>
-                          <div className="ticket-card-foot">
-                            <span className="ticket-card-epic">
-                              {t.epicTitle ? `Epic: ${t.epicTitle}` : "No epic"}
-                            </span>
-                            <span className="ticket-card-time">
-                              {formatRelative(t.modifiedAt)}
-                            </span>
-                          </div>
-                        </article>
-                      ))}
-                      {cards.length === 0 && (
+                      {cards.length === 0 ? (
                         <p className="board-empty">No tickets</p>
+                      ) : (
+                        <VirtualCardList
+                          items={cards}
+                          renderItem={renderCard}
+                        />
                       )}
                     </div>
                   </div>

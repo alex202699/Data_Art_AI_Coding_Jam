@@ -3,6 +3,7 @@
   --bg: #fff;
   --muted: #666;
   --border: #d9d9d9;
+  --border-strong: #bcbcbc;
   --panel: #f5f5f5;
   --danger: #c0392b;
   --radius: 8px;
@@ -421,41 +422,43 @@ body {
   margin-top: 1rem;
 }
 
-/* --- Modal dialog --- */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  z-index: 50;
+/* --- Create-team popover (Wireframe 4) --- */
+/* A floating card anchored over the teams table — no dimmed backdrop, unlike a
+   full modal dialog. The teams section is the positioning context. */
+.popover-anchor {
+  position: relative;
 }
 
-.modal {
+.create-popover {
+  position: absolute;
+  /* Sit low on the page, overlapping the bottom edge of the teams table and
+     hanging below it (Wireframe 4). */
+  top: 20rem;
+  left: 50%;
+  transform: translateX(-50%);
   width: 100%;
-  max-width: 420px;
+  max-width: 460px;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 1.5rem;
+  padding: 1.25rem;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.15);
+  z-index: 20;
 }
 
-.modal-header {
+.create-popover-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 1rem;
+  margin-bottom: 0.75rem;
 }
 
-.modal-header h2 {
+.create-popover-head h2 {
   margin: 0;
   font-size: 1.15rem;
 }
 
-.modal-close {
+.create-popover-close {
   width: auto;
   background: none;
   border: none;
@@ -641,10 +644,25 @@ body {
 .comment-meta {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   gap: 0.5rem;
   font-size: 0.8rem;
   color: var(--muted);
   margin-bottom: 0.3rem;
+}
+
+/* Author can be a long email; truncate it so the timestamp stays on one line. */
+.comment-meta strong {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.comment-meta span {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .comment-body {
@@ -657,13 +675,53 @@ body {
   min-height: 70px;
 }
 
+/* Right column stacks the comments panel over the activity feed. */
+.ticket-side {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+/* Per-comment edit/delete controls and inline edit box. */
+.comment-actions {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.4rem;
+}
+
+.comment-edit textarea {
+  width: 100%;
+  min-height: 60px;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: inherit;
+}
+
+.comment-edit .comment-actions {
+  justify-content: flex-end;
+}
+
+/* Activity feed reuses the comment card styling (white panel on the canvas). */
+.activity {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
 /* --- Kanban board --- */
+/* Filters sit in their own white card above the columns (Wireframe 1). */
 .board-filters {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
   align-items: center;
   margin-bottom: 1rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.75rem 1rem;
 }
 
 .board-filters .field {
@@ -695,11 +753,15 @@ body {
   gap: 0.75rem;
   overflow-x: auto;
   padding-bottom: 0.5rem;
-  align-items: start;
+  /* Columns stretch to a uniform height (Wireframe 1) rather than sizing to
+     their own card count, so the board reads as five equal lanes. */
+  align-items: stretch;
 }
 
 .board-column {
-  background: var(--bg);
+  /* Gray lane on the gray canvas, delineated by its border, so the white
+     ticket cards read as raised (Wireframe 1). */
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   display: flex;
@@ -726,7 +788,7 @@ body {
 }
 
 .board-column-header .count {
-  background: var(--panel);
+  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 999px;
   padding: 0 0.5rem;
@@ -738,11 +800,20 @@ body {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  /* Fill the stretched column so the whole lane is a visible drop target. */
+  flex: 1;
+}
+
+/* Large columns virtualize their cards inside this bounded, scrollable box
+   (see VirtualCardList); small columns render cards directly in the body. */
+.virtual-scroll {
+  max-height: calc(100vh - 240px);
+  overflow-y: auto;
 }
 
 .ticket-card {
   background: var(--bg);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 0.6rem 0.7rem;
   cursor: grab;
